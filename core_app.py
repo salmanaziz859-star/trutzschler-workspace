@@ -1404,6 +1404,14 @@ class MasterSystemApp(ctk.CTk):
                                 item["qty"].delete(0, "end")
                                 item["qty"].insert(0, str(prod_data.get("qty", "1")))
 
+                            # ORDER FIX: purani selection tarteeb wapas set karein,
+                            # taake edit/price change ke baad product apni jagah par rahe
+                            if item.get("select_order") is not None and hasattr(item["select_order"], "set"):
+                                try:
+                                    item["select_order"].set(int(prod_data.get("order", 0) or 0))
+                                except (ValueError, TypeError):
+                                    item["select_order"].set(0)
+
                             # ASLI FIX: Price bhi isi line ki apni saved value se
                             # restore karein (agar is line ke liye custom price
                             # save hua tha), warna jo currently field me hai
@@ -3540,6 +3548,16 @@ class MasterSystemApp(ctk.CTk):
                     )
                     if first_card is None:
                         first_card = card
+
+                # ORDER FIX: naye ticks purane order ke aage se number lein
+                max_order = 0
+                for _ln in saved_lines:
+                    for _sv in (_ln.get("selections") or {}).values():
+                        try:
+                            max_order = max(max_order, int(_sv.get("order", 0) or 0))
+                        except (ValueError, TypeError, AttributeError):
+                            pass
+                self.selection_counter = max(getattr(self, "selection_counter", 0), max_order)
 
                 if first_card is not None:
                     self.tabview_sub.set(first_card.owner_category)
