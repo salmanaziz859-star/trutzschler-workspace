@@ -1266,7 +1266,8 @@ class MasterSystemApp(ctk.CTk):
             ctk.CTkLabel(frame_th, text="Code Configuration", width=170, font=("Arial", 12, "bold"), anchor="w").pack(side="left", padx=5)
             ctk.CTkLabel(frame_th, text="Unit Price (€)", width=160, font=("Arial", 12, "bold"), anchor="w").pack(side="left", padx=5) 
             ctk.CTkLabel(frame_th, text="Qty", width=65, font=("Arial", 12, "bold"), anchor="center").pack(side="left", padx=5)
-            
+            ctk.CTkLabel(frame_th, text="Pos", width=55, font=("Arial", 12, "bold"), anchor="center").pack(side="left", padx=5)
+
             sub_scroll = ctk.CTkScrollableFrame(tab, height=440)
             sub_scroll.pack(fill="both", expand=True)
             
@@ -1296,6 +1297,67 @@ class MasterSystemApp(ctk.CTk):
 
         if hasattr(self, 'active_heading_card') and self.active_heading_card:
             self.save_current_line_state(self.active_heading_card)
+        self.refresh_position_boxes()
+
+    def _selected_sorted(self, cat):
+        """Is category ke tick kiye hue items, select_order ke mutabiq sorted."""
+        sel = [it for it in self.grid_inputs.get(cat, [])
+               if it.get("checkbox") and it["checkbox"].get() == 1]
+        sel.sort(key=lambda it: it["select_order"].get() if it.get("select_order") is not None else 0)
+        return sel
+
+    def refresh_position_boxes(self, cat=None):
+        """Har selected product ke 'Pos' box mein uska current number (1,2,3...) dikhata hai."""
+        try:
+            cats = [cat] if cat else list(self.grid_inputs.keys())
+            for c in cats:
+                rank = {id(it): i + 1 for i, it in enumerate(self._selected_sorted(c))}
+                for it in self.grid_inputs.get(c, []):
+                    ent = it.get("pos_entry")
+                    if not ent:
+                        continue
+                    new_txt = str(rank[id(it)]) if id(it) in rank else ""
+                    if ent.get() != new_txt:
+                        ent.delete(0, "end")
+                        if new_txt:
+                            ent.insert(0, new_txt)
+        except Exception:
+            pass
+
+    def apply_position_change(self, cat, item):
+        """Pos box mein likhe number par product ko move/insert karta hai (baaki sab apni jagah)."""
+        if getattr(self, '_switching_lines', False):
+            return
+        ent = item.get("pos_entry")
+        if not ent:
+            return
+        try:
+            target = int(ent.get().strip())
+        except (ValueError, TypeError):
+            self.refresh_position_boxes(cat)
+            return
+        if target < 1:
+            self.refresh_position_boxes(cat)
+            return
+
+        # Agar row tick nahi thi to pehle tick karein (sabse last number ke sath)
+        if item["checkbox"].get() != 1:
+            item["checkbox"].select()
+            self.selection_counter = getattr(self, "selection_counter", 0) + 1
+            item["select_order"].set(self.selection_counter)
+
+        sel = self._selected_sorted(cat)
+        cur = sel.index(item)
+        target = min(target, len(sel))
+        if target - 1 != cur:
+            sel.pop(cur)
+            sel.insert(target - 1, item)
+            for i, it in enumerate(sel, 1):
+                it["select_order"].set(i)
+            self.selection_counter = max(getattr(self, "selection_counter", 0), len(sel))
+
+        self.on_checkbox_toggle()
+        self.refresh_position_boxes(cat)
 
     def save_current_line_state(self, card_widget):
         """Active heading line ke selected products aur unke states ko save karta hai"""
@@ -1421,6 +1483,7 @@ class MasterSystemApp(ctk.CTk):
                                 item["price"].insert(0, str(prod_data.get("price")))
 
             self.update_idletasks()
+            self.refresh_position_boxes()
 
         finally:
             # Switch complete hone par lock khol dein
@@ -1665,6 +1728,16 @@ class MasterSystemApp(ctk.CTk):
             ent_qty = ctk.CTkEntry(qty_frame, width=55, height=30, placeholder_text="1", font=("Arial", 12), justify="center")
             ent_qty.pack(expand=True)
 
+            # --- POSITION BOX: selected product ka number dikhata hai. Isme
+            # number likh kar Enter dabayein to product us position par chala
+            # jata hai (darmiyan mein insert). Unselected row mein number
+            # likhein to wo tick bhi ho jata hai aur seedha us position par aata hai.
+            pos_frame = ctk.CTkFrame(row, fg_color="transparent", width=55, height=45)
+            pos_frame.pack(side="left", padx=5)
+            pos_frame.pack_propagate(False)
+            ent_pos = ctk.CTkEntry(pos_frame, width=45, height=30, font=("Arial", 12, "bold"), justify="center")
+            ent_pos.pack(expand=True)
+
             # --- DUPLICATE INSTANCE BUTTON ---
             dup_frame = ctk.CTkFrame(row, fg_color="transparent", width=80, height=45)
             dup_frame.pack(side="left", padx=5)
@@ -1737,12 +1810,16 @@ class MasterSystemApp(ctk.CTk):
                 "price": ent_price,
                 "price_show": chk_price_show,
                 "row_frame": row,
+                "pos_entry": ent_pos,
                 # ASLI FIX: is_duplicate_instance/source_name yahan tag kar
                 # dete hain taake "🔁 Manage Duplicates" popup ko har baar
                 # inventory_db dobara scan na karna pade
                 "is_duplicate_instance": is_dup,
                 "source_name": prod.get("source_name", "")
             })
+            _row_item = self.grid_inputs[cat][-1]
+            ent_pos.bind("<Return>", lambda e, c=cat, it=_row_item: self.apply_position_change(c, it))
+            ent_pos.bind("<FocusOut>", lambda e, c=cat, it=_row_item: self.apply_position_change(c, it))
     def duplicate_product_instance(self, cat, prod_data):
         try:
             # 1. PRICE AUR QUANTITY DIALOG POPUP
